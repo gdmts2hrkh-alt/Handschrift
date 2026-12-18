@@ -28,6 +28,8 @@ textarea,select,input[type=number]{font:inherit;font-size:16px;color:var(--fg);b
 textarea{width:100%;min-height:11rem;padding:12px;resize:vertical}
 .rowhead{display:flex;justify-content:space-between;align-items:center;color:var(--muted);margin-bottom:6px}
 .mini{display:flex;gap:6px}
+.fmt{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin-top:6px;color:var(--muted);font-size:13px}
+.fmt button.ghost{padding:4px 8px}
 button.ghost{padding:4px 10px;font-size:14px;font-weight:500;background:transparent;color:var(--accent);border-color:transparent}
 label,.crow{display:grid;grid-template-columns:8rem minmax(0,1fr);align-items:center;gap:10px;color:var(--muted)}
 input[type=range]{width:100%;accent-color:var(--accent)}input[type=checkbox]{justify-self:start;width:20px;height:20px;accent-color:var(--accent)}
@@ -67,6 +69,7 @@ summary::after{content:"›";transition:transform .15s;display:inline-block}deta
 <div>
 <div class="rowhead"><span>Text</span><span class="mini"><button class="ghost" id="paste" type="button">Einfügen</button><button class="ghost" id="clear" type="button">Löschen</button></span></div>
 <textarea id="t" aria-label="Dein Text">Das ist ein Test in meiner Schrift. Äpfel, Öl und Übung kosten 5 € → „schön“!</textarea>
+<div class="fmt"><button class="ghost" id="bh" type="button">Überschrift</button><button class="ghost" id="bb" type="button">Stichpunkt</button><span>oder <b>#</b> und <b>-</b> am Zeilenanfang</span></div>
 </div>
 <p id="warn" aria-live="polite"></p>
 <label>Papier<select id="paper"><option value="">Ohne Vorlage</option><option value="lin" selected>Liniert</option><option value="kar">Kariert</option></select></label>
@@ -133,11 +136,18 @@ function ruling(){const P=tpl(),h=[],v=[];if(!P)return{h,v};
  return{h,v}}
 function compose(){
  const text=normalize($('t').value),r=rng(seed),last={},missing=new Set();
- const P=tpl(),s=unit(),lh=P?P.step:$('lh').value/10*s,jit=$('jit').value/100,space=Math.min(F.space,1.1)*$('ws').value/100*s,left=P?+$('left').value:M,maxW=W-left-(P?8:M);
- const top=P?P.first-1.2:M+F.cap*s+s,bottom=P?P.last:H-M-1.6*s;
+ const P=tpl(),s0=unit(),lh=P?P.step:$('lh').value/10*s0,jit=$('jit').value/100,sp=Math.min(F.space,1.1)*$('ws').value/100,left=P?+$('left').value:M,maxW=W-left-(P?8:M);
+ const top=P?P.first-1.2:M+F.cap*s0+s0,bottom=P?P.last:H-M-1.6*s0;
  const start=P?Math.min(Math.max(1,+$('start').value||1),Math.floor((bottom-top)/lh)+1):1;
+ const HS=1.18;
+ let s=s0,head=false,hang=0,ul=null;
  const pages=[[]];let y=top+(start-1)*lh,x=0;
- const newline=()=>{x=0;y+=lh;if(y>bottom){pages.push([]);y=top}};
+ /* Strich unter einer Überschrift: leicht schräg und wackelig wie von Hand */
+ const flush=()=>{if(ul&&ul.x1>ul.x0){const y0=ul.y+.22*s,xa=left+ul.x0-.25*s,xb=left+ul.x1+.35*s,n=Math.max(3,Math.round((xb-xa)/(4*Math.max(1,s/4)))),tilt=(r()-.5)*.1*jit*s,q=[];
+   for(let i=0;i<=n;i++){const t=i/n;q.push(xa+(xb-xa)*t,y0+tilt*t+(r()-.5)*.04*jit*s)}
+   pages[pages.length-1].push([q])}
+  ul=null};
+ const newline=()=>{if(head)flush();x=hang;y+=lh;if(y>bottom){pages.push([]);y=top}};
  const word=w=>{const out=[];let end=0,cx=0,prev='^';const c=[...w];
   for(let i=0;i<c.length;i++){let ch=c[i];
    if(ch==='u'&&c[i+1]==='n'&&F.g.un&&r()<.12){ch='un';i++}
@@ -147,17 +157,27 @@ function compose(){
    const k=1+(r()-.5)*.07*jit,dy=(r()-.5)*.09*jit*s;
    const e=edges(g);cx-=e[0]*s*k;out.push({g,x:cx,dy,k:k*s/100});cx+=e[1]*s*k;end=Math.max(end,cx-e[1]*s*k+g[0]*s*k);prev=ch.slice(-1)}
   return{out,w:Math.max(cx,end)}};
- text.split('\n').forEach((para,pi)=>{
+ const place=(wd,inUL)=>{const fit=Math.min(1,(maxW-hang)/wd.w),drift=(r()-.5)*(P?.08:.14)*jit*s;
+  if(inUL&&!ul)ul={x0:x,x1:x,y};
+  wd.out.forEach(o=>{
+   pages[pages.length-1].push(o.g[3].map(p=>{const q=[];for(let i=0;i<p.length;i+=2)q.push(left+x+(o.x+p[i]*o.k)*fit,y+drift+o.dy+p[i+1]*o.k*fit);return q}))});
+  x+=wd.w*fit;if(inUL){ul.x1=x;ul.y=y}};
+ text.split('\n').forEach((line,pi)=>{
   if(pi)newline();
-  para.split(/( +)/).forEach(tok=>{
+  let body=line,ulLen=0;
+  const hm=/^#+\s*(.*)$/.exec(line),bm=/^-\s*(.*)$/.exec(line);
+  if(hm){head=true;s=s0*HS;body=hm[1];ulLen=body.replace(/\s*\([^)]*\)\s*$/,'').length}
+  else if(bm){body=bm[1];const wd=word('-');if(wd.out.length){place(wd,false);x+=sp*s*.4;hang=x}}
+  let cp=0;
+  body.split(/( +)/).forEach(tok=>{
    if(!tok)return;
-   if(tok[0]===' '){x+=space*tok.length*(1+(r()-.5)*.3*jit);return}
-   let wd=word(tok);
-   if(x>0&&x+wd.w>maxW)newline();
-   const fit=Math.min(1,maxW/wd.w),drift=(r()-.5)*(P?.08:.14)*jit*s;
-   wd.out.forEach(o=>{
-    pages[pages.length-1].push(o.g[3].map(p=>{const q=[];for(let i=0;i<p.length;i+=2)q.push(left+x+(o.x+p[i]*o.k)*fit,y+drift+o.dy+p[i+1]*o.k*fit);return q}))});
-   x+=wd.w*fit})});
+   cp+=tok.length;
+   if(tok[0]===' '){x+=sp*s*tok.length*(1+(r()-.5)*.3*jit);return}
+   const wd=word(tok);
+   if(x>hang&&x+wd.w>maxW)newline();
+   place(wd,head&&cp<=ulLen)});
+  if(head)flush();
+  head=false;hang=0;s=s0});
  $('warn').textContent=missing.size?'Diese Zeichen kenne ich nicht und lasse sie weg: '+[...missing].join(' '):'';
  return pages}
 const penW=()=>tpl()?.78*$('pen').value/100:F.pen*unit()*$('pen').value/100;
@@ -295,6 +315,18 @@ $('paste').onclick=async()=>{try{const s=await navigator.clipboard.readText();if
 let backup=null;const clr=$('clear');
 $('t').addEventListener('input',()=>{backup=null;clr.textContent='Löschen'});
 clr.onclick=()=>{const e=$('t');if(backup!==null){e.value=backup;fire();return}const b=e.value;if(!b)return;e.value='';fire();backup=b;clr.textContent='Rückgängig'};
+/* Überschrift und Stichpunkt: Knöpfe und automatische Fortsetzung */
+function lineEdit(kind){const t=$('t'),v=t.value;let a=v.lastIndexOf('\n',t.selectionStart-1)+1,b=v.indexOf('\n',t.selectionEnd);if(b<0)b=v.length;
+ const re=kind==='h'?/^#+ ?/:/^- ?/,pre=kind==='h'?'# ':'- ',lines=v.slice(a,b).split('\n'),all=lines.every(l=>re.test(l));
+ t.setRangeText(lines.map(l=>all?l.replace(re,''):pre+l.replace(/^(#+|-) ?/,'')).join('\n'),a,b,'end');fire();t.focus()}
+$('bh').onclick=()=>lineEdit('h');$('bb').onclick=()=>lineEdit('b');
+$('t').addEventListener('beforeinput',e=>{
+ if(e.inputType!=='insertLineBreak'&&e.inputType!=='insertParagraph')return;
+ const t=$('t'),a=t.selectionStart;if(a!==t.selectionEnd)return;
+ const ls=t.value.lastIndexOf('\n',a-1)+1,m=/^-\s?(.*)$/.exec(t.value.slice(ls,a));if(!m)return;
+ e.preventDefault();
+ if(!m[1].trim())t.setRangeText('',ls,a,'end');else t.setRangeText('\n- ',a,a,'end');
+ fire()});
 /* Einstellungen merken und zurücksetzen */
 const SET=['paper','start','left','lines','size','lh','pen','ws','jit'];
 function saveSettings(){const o={ci:Math.max(0,COLORS.findIndex(c=>c[1]===color))};SET.forEach(i=>{const e=$(i);o[i]=e.type==='checkbox'?e.checked:e.value});store.set('settings',JSON.stringify(o))}
