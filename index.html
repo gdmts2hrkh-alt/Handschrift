@@ -49,7 +49,12 @@ summary::after{content:"›";transition:transform .15s;display:inline-block}deta
 #warn{margin:0;color:var(--accent)}#warn:empty{display:none}
 .bar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:10px;justify-content:center;padding:10px max(16px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));background:var(--panel);border-top:1px solid var(--line)}
 .bar button{flex:1;max-width:20rem;padding:13px 14px}
-#sheet{position:fixed;inset:0;z-index:30}
+#sheet,#bgsheet{position:fixed;inset:0;z-index:30}
+.hbtns{display:flex;gap:8px}
+#bggrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.bgt{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:8px;text-align:left;background:var(--bg)}
+.bgt .pv{display:block;height:56px;border-radius:8px;border:1px solid var(--line)}
+.bgt .nm{font-size:13px;font-weight:550}
 .scrim{position:absolute;inset:0;background:#0009}
 .panel{position:absolute;left:0;right:0;bottom:0;margin:0 auto;max-width:34rem;max-height:88%;overflow:auto;background:var(--panel);border-radius:20px 20px 0 0;padding:18px 16px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
 .panel h2{margin:0 0 2px;font-size:1.1rem}
@@ -62,7 +67,7 @@ summary::after{content:"›";transition:transform .15s;display:inline-block}deta
 #msg:empty{display:none}
 </style>
 </head><body data-tab="write">
-<header><h1>Meine Handschrift</h1><button id="theme" type="button"></button></header>
+<header><h1></h1><div class="hbtns"><button id="bgbtn" type="button">Hintergrund</button><button id="theme" type="button"></button></div></header>
 <nav class="tabs" role="tablist" aria-label="Ansicht"><button id="tabw" role="tab" aria-selected="true">Schreiben</button><button id="tabp" role="tab" aria-selected="false">Vorschau</button></nav>
 <main>
 <div class="col">
@@ -99,6 +104,12 @@ summary::after{content:"›";transition:transform .15s;display:inline-block}deta
 <p id="gnhelp" hidden>Radierbar: Die Datei im Teilen-Menü in „Dateien“ sichern, ZIP antippen, dann die .goodnotes-Datei in GoodNotes öffnen.</p>
 <div id="result"></div>
 <button id="close" type="button">Schließen</button>
+</div></div>
+<div id="bgsheet" hidden><div class="scrim" id="bgscrim"></div>
+<div class="panel" role="dialog" aria-label="Hintergrund">
+<h2>Hintergrund</h2>
+<div id="bggrid"></div>
+<button id="bgclose" type="button">Schließen</button>
 </div></div>
 <p id="msg" role="status"></p>
 <script>
@@ -303,8 +314,8 @@ $('paper').onchange=()=>{const P=tpl();if(P)$('left').value=P.left;draw()};
 $('new').onclick=()=>{seed++;draw()};
 const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
 const dark=()=>(document.documentElement.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))==='dark';
-function theme(t){if(t)document.documentElement.dataset.theme=t;$('theme').textContent=dark()?'☀︎ Hell':'☾ Dunkel';document.querySelector('meta[name=theme-color]').content=dark()?'#0f1115':'#f5f6f8'}
-$('theme').onclick=()=>{const t=dark()?'light':'dark';store.set('theme',t);theme(t)};theme(store.get('theme'));
+function theme(t){if(t)document.documentElement.dataset.theme=t;$('theme').textContent=dark()?'☀︎ Hell':'☾ Dunkel';metaColor()}
+$('theme').onclick=()=>{const t=dark()?'light':'dark';store.set('theme',t);theme(t);applyBg()};theme(store.get('theme'));
 const say=s=>{$('msg').textContent=s};
 let mt;new MutationObserver(()=>{clearTimeout(mt);if($('msg').textContent)mt=setTimeout(()=>{$('msg').textContent=''},9000)}).observe($('msg'),{childList:true,characterData:true,subtree:true});
 /* Text merken, einfügen, löschen mit Rückgängig */
@@ -338,11 +349,65 @@ function tab(t){document.body.dataset.tab=t;$('tabw').setAttribute('aria-selecte
 $('tabw').onclick=()=>tab('write');$('tabp').onclick=()=>tab('preview');
 /* Export-Auswahl */
 function openSheet(){$('sheet').hidden=false;$('close').focus()}
-function closeSheet(){$('sheet').hidden=true}
+function closeSheet(){$('sheet').hidden=true;$('bgsheet').hidden=true}
 $('export').onclick=openSheet;$('close').onclick=closeSheet;$('scrim').onclick=closeSheet;
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet()});
 ['gn','pdf','copy','png'].forEach(i=>$(i).addEventListener('click',closeSheet));
 const origShow=show;show=cv=>{origShow(cv);openSheet()};
+/* Hintergründe: nur Farben und Muster, die Anordnung bleibt gleich */
+const VARS=['bg','panel','fg','muted','line','accent','onacc'];
+const NAVY={bg:'#0e1b33',panel:'#15264a',fg:'#e8eefc',muted:'#9fb0d3',line:'#263a66',accent:'#7fb0ff',onacc:'#07142b'};
+const BGS=[
+ {id:'std',name:'Standard'},
+ {id:'xmas',name:'Weihnachten',pat:{k:'snow'}},
+ {id:'navy-dots',name:'Dunkelblau mit Punkten',dark:1,pal:NAVY,pat:{k:'dots',c:'255,255,255',a:.1}},
+ {id:'navy-lines',name:'Dunkelblau mit Linien',dark:1,pal:NAVY,pat:{k:'lines',c:'255,255,255',a:.07}},
+ {id:'stars',name:'Sternenhimmel',dark:1,pal:{bg:'#090e1d',panel:'#121a33',fg:'#e9eeff',muted:'#9aa7c8',line:'#222d52',accent:'#9db8ff',onacc:'#0a1126'},pat:{k:'stars',c:'255,255,255',a:.6}},
+ {id:'forest',name:'Waldgrün mit Punkten',dark:1,pal:{bg:'#10261f',panel:'#173629',fg:'#e6f4ec',muted:'#9bc0ad',line:'#25513d',accent:'#7fdcae',onacc:'#06241a'},pat:{k:'dots',c:'255,255,255',a:.08}},
+ {id:'rose',name:'Rosa Streifen',pal:{bg:'#fbf1f3',panel:'#ffffff',fg:'#2b2130',muted:'#7d6a82',line:'#f0dbe1',accent:'#b83d77',onacc:'#ffffff'},pat:{k:'stripes',c:'200,80,120',a:.07}},
+ {id:'paper',name:'Papier kariert',pal:{bg:'#f6f2e6',panel:'#fffdf7',fg:'#2a2a26',muted:'#77735f',line:'#e6dfc9',accent:'#2f6f5e',onacc:'#ffffff'},pat:{k:'grid',c:'90,80,40',a:.12}}
+];
+function tile(k,rgb,a){
+ const S={snow:260,dots:30,lines:26,stars:360,stripes:36,grid:26}[k],Z=2,c=document.createElement('canvas');c.width=c.height=S*Z;
+ const x=c.getContext('2d');x.scale(Z,Z);
+ let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647,col=al=>`rgba(${rgb},${al})`;
+ const wrap=(fn,px,py,rad)=>{for(const dx of[-S,0,S])for(const dy of[-S,0,S]){const X=px+dx,Y=py+dy;if(X>-rad&&X<S+rad&&Y>-rad&&Y<S+rad)fn(X,Y)}};
+ const dot=(X,Y,r,al)=>{x.fillStyle=col(al);x.beginPath();x.arc(X,Y,r,0,7);x.fill()};
+ x.lineWidth=1;x.lineCap='round';
+ if(k==='dots'){dot(7.5,7.5,1.3,a);dot(22.5,22.5,1.3,a)}
+ if(k==='lines'){x.strokeStyle=col(a);x.beginPath();x.moveTo(0,S);x.lineTo(S,0);x.stroke()}
+ if(k==='stripes'){x.fillStyle=col(a);x.fillRect(0,0,S/2,S)}
+ if(k==='grid'){x.strokeStyle=col(a);x.beginPath();x.moveTo(.5,0);x.lineTo(.5,S);x.moveTo(0,.5);x.lineTo(S,.5);x.stroke()}
+ if(k==='stars'){
+  for(let i=0;i<80;i++){const px=rnd()*S,py=rnd()*S,r=.4+rnd()*1.1,al=(.15+rnd()*.5)*a/.6;wrap((X,Y)=>dot(X,Y,r,al),px,py,3)}
+  for(let i=0;i<7;i++){const px=rnd()*S,py=rnd()*S,L=2.5+rnd()*2.5;x.strokeStyle=col(.55*a/.6);wrap((X,Y)=>{x.beginPath();x.moveTo(X-L,Y);x.lineTo(X+L,Y);x.moveTo(X,Y-L);x.lineTo(X,Y+L);x.stroke()},px,py,6)}}
+ if(k==='snow'){
+  for(let i=0;i<16;i++){const px=rnd()*S,py=rnd()*S,r=.9+rnd()*1.5,al=a*(.45+rnd()*.5);wrap((X,Y)=>dot(X,Y,r,al),px,py,4)}
+  for(let i=0;i<5;i++){const px=rnd()*S,py=rnd()*S,L=4+rnd()*4,ph=rnd();x.strokeStyle=col(a*1.1);
+   wrap((X,Y)=>{x.beginPath();for(let j=0;j<3;j++){const t=ph+j*Math.PI/3;x.moveTo(X-Math.cos(t)*L,Y-Math.sin(t)*L);x.lineTo(X+Math.cos(t)*L,Y+Math.sin(t)*L)}x.stroke()},px,py,L+1)}}
+ return{src:c.toDataURL('image/png'),size:S}}
+const bgOf=id=>BGS.find(b=>b.id===id)||BGS[0];
+function patURL(B,darkMode){if(!B.pat)return null;const p=B.pat;return tile(p.k,p.c||(darkMode?'255,255,255':'40,60,90'),p.a??(darkMode?.2:.15))}
+function metaColor(){document.querySelector('meta[name=theme-color]').content=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()||'#f5f6f8'}
+function applyBg(){
+ const B=bgOf(store.get('bg')),root=document.documentElement,fixed=!!B.pal;
+ VARS.forEach(v=>root.style.removeProperty('--'+v));root.style.colorScheme='';
+ if(fixed){for(const k in B.pal)root.style.setProperty('--'+k,B.pal[k]);root.style.colorScheme=B.dark?'dark':'light'}
+ const u=patURL(B,fixed?!!B.dark:dark()),bs=document.body.style;
+ bs.backgroundImage=u?`url(${u.src})`:'';bs.backgroundSize=u?u.size+'px':'';
+ $('theme').hidden=fixed;metaColor();
+ document.querySelectorAll('.bgt').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===B.id)))}
+function buildBgGrid(){
+ const g=$('bggrid');g.textContent='';
+ BGS.forEach(B=>{const b=document.createElement('button');b.type='button';b.className='bgt';b.dataset.id=B.id;
+  const pv=document.createElement('span'),nm=document.createElement('span'),fixed=!!B.pal,u=patURL(B,fixed?!!B.dark:dark());
+  pv.className='pv';pv.style.backgroundColor=fixed?B.pal.bg:'var(--bg)';
+  if(u){pv.style.backgroundImage=`url(${u.src})`;pv.style.backgroundSize=u.size+'px'}
+  nm.className='nm';nm.textContent=B.name;b.append(pv,nm);
+  b.onclick=()=>{store.set('bg',B.id);applyBg()};g.append(b)})}
+$('bgbtn').onclick=()=>{buildBgGrid();applyBg();$('bgsheet').hidden=false;$('bgclose').focus()};
+$('bgclose').onclick=()=>{$('bgsheet').hidden=true};$('bgscrim').onclick=()=>{$('bgsheet').hidden=true};
+applyBg();
 draw();
 </script>
 </body></html>
